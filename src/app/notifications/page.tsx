@@ -103,6 +103,10 @@ export default function NotificationsPage() {
     );
   }, []);
 
+  const handleDeleteNotification = useCallback((notificationId: string) => {
+    setNotifications(prev => prev.filter(n => n.id !== notificationId));
+  }, []);
+
   const friendActivityNotifications = notifications.filter(n => n.type?.startsWith('connection_'));
   const generalNotifications = notifications.filter(n => !n.type?.startsWith('connection_'));
 
@@ -128,7 +132,12 @@ export default function NotificationsPage() {
     return (
       <div className="space-y-1">
         {list.map(notification => (
-          <NotificationItem key={notification.id} notification={notification} onUpdate={handleUpdateNotification} />
+          <NotificationItem 
+            key={notification.id} 
+            notification={notification} 
+            onUpdate={handleUpdateNotification} 
+            onDelete={handleDeleteNotification}
+          />
         ))}
       </div>
     );

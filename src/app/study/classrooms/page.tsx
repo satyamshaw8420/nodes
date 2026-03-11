@@ -5,10 +5,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/components/auth/auth-provider';
 import type { Classroom } from '@/types';
 import { db, auth } from '@/lib/firebase/client';
-import { collection, query, where, getDocs, doc, getDoc, orderBy } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc, orderBy, deleteDoc } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { School, PlusCircle, LogIn } from 'lucide-react';
+import { School, PlusCircle, LogIn, Trash2, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useRouter } from 'next/navigation';
@@ -45,7 +45,7 @@ async function getUserClassrooms(userId: string): Promise<Classroom[]> {
 }
 
 
-function JoinClassroomDialog() {
+function JoinClassroomDialog({ onJoinSuccess }: { onJoinSuccess?: () => void }) {
   const [isOpen, setIsOpen] = useState(false);
   const [classCode, setClassCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
@@ -79,9 +79,15 @@ function JoinClassroomDialog() {
       
       toast({ title: "Success!", description: result.message || `You have joined the classroom.` });
       setIsOpen(false);
-      // We need to force a router reload to fetch new classrooms list
-      router.push(`/study/classrooms`);
-      router.refresh();
+      
+      // Call the callback to refresh the parent component's state
+      if (onJoinSuccess) {
+        onJoinSuccess();
+      } else {
+        // Fallback if no callback provided
+        router.push(`/study/classrooms`);
+        router.refresh();
+      }
 
 
     } catch (error: any) {
@@ -127,6 +133,7 @@ export default function ClassroomsPage() {
   const { user: currentUser, loading: authLoading } = useAuth();
   const [classrooms, setClassrooms] = useState<Classroom[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const { toast } = useToast();
 
   const fetchClassrooms = useCallback(async () => {
     if (!currentUser) return;
@@ -143,6 +150,45 @@ export default function ClassroomsPage() {
       setIsLoading(false);
     }
   }, [authLoading, currentUser, fetchClassrooms]);
+
+  const handleDeleteClassroom = async (classroomId: string) => {
+    if (!currentUser) return;
+    try {
+      // Delete classroom document (rules allow for creator)
+      await deleteDoc(doc(db, 'classrooms', classroomId));
+      // Delete from user's classrooms collection
+      await deleteDoc(doc(db, 'users', currentUser.id, 'classrooms', classroomId));
+      
+      toast({ title: 'Success', description: 'Classroom deleted.' });
+      fetchClassrooms();
+    } catch (error: any) {
+      console.error('Error deleting classroom:', error);
+      toast({ title: 'Error', description: 'Failed to delete classroom.', variant: 'destructive' });
+    }
+  };
+
+  const handleLeaveClassroom = async (classroomId: string) => {
+    if (!currentUser) return;
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error("Not authenticated");
+
+      const response = await fetch('/api/classrooms/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classroomId, token }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to leave classroom.');
+
+      toast({ title: 'Success', description: 'You have left the classroom.' });
+      fetchClassrooms();
+    } catch (error: any) {
+      console.error('Error leaving classroom:', error);
+      toast({ title: 'Error', description: error.message || 'Failed to leave classroom.', variant: 'destructive' });
+    }
+  };
 
   if (isLoading || authLoading) {
     return (
@@ -187,7 +233,7 @@ export default function ClassroomsPage() {
           </div>
         </div>
         <div className="flex gap-2">
-            <JoinClassroomDialog />
+            <JoinClassroomDialog onJoinSuccess={fetchClassrooms} />
             <Button asChild>
                 <Link href="/study/classrooms/create">
                     <PlusCircle className="mr-2 h-4 w-4" /> Create Classroom
@@ -200,7 +246,13 @@ export default function ClassroomsPage() {
         {classrooms.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {classrooms.map((classroom) => (
-              <ClassroomCard key={classroom.id} classroom={classroom} />
+              <ClassroomCard 
+                key={classroom.id} 
+                classroom={classroom} 
+                currentUserId={currentUser.id}
+                onDelete={() => handleDeleteClassroom(classroom.id)}
+                onLeave={() => handleLeaveClassroom(classroom.id)}
+              />
             ))}
           </div>
         ) : (
@@ -214,21 +266,79 @@ export default function ClassroomsPage() {
   );
 }
 
-function ClassroomCard({ classroom }: { classroom: Classroom }) {
+function ClassroomCard({ 
+  classroom, 
+  currentUserId, 
+  onDelete, 
+  onLeave 
+}: { 
+  classroom: Classroom; 
+  currentUserId?: string;
+  onDelete: () => void;
+  onLeave: () => void;
+}) {
+    const isCreator = currentUserId === classroom.creatorId;
+
     return (
-        <Card className="shadow-md hover:shadow-lg transition-shadow duration-300 flex flex-col">
-            <CardHeader>
+        <Card className="shadow-md hover:shadow-lg transition-shadow duration-300 flex flex-col group">
+            <CardHeader className="pb-2">
                 <CardTitle className="truncate">{classroom.name}</CardTitle>
                 <CardDescription>Subject: {classroom.subject}</CardDescription>
             </CardHeader>
-            <CardContent className="flex-grow">
+            <CardContent className="flex-grow pt-2">
                 <p className="text-sm text-muted-foreground">Created by: {classroom.creatorName}</p>
                 <p className="text-sm text-muted-foreground">{classroom.memberIds.length} members</p>
             </CardContent>
-            <CardFooter>
-                <Button asChild className="w-full">
-                    <Link href={`/study/classrooms/${classroom.id}`}>Enter Classroom</Link>
+            <CardFooter className="flex gap-2">
+                <Button asChild className="flex-1">
+                    <Link href={`/study/classrooms/${classroom.id}`}>Enter</Link>
                 </Button>
+                
+                {isCreator ? (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button variant="destructive" size="icon" title="Delete Classroom">
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Delete Classroom?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          This action cannot be undone. This will permanently delete the "{classroom.name}" classroom for everyone.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={onDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                          Delete
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                ) : (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button variant="outline" size="icon" title="Leave Classroom" className="text-destructive hover:bg-destructive hover:text-destructive-foreground border-destructive">
+                        <LogOut className="h-4 w-4" />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Leave Classroom?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          Are you sure you want to leave the "{classroom.name}" classroom? You will need the joining code to return.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={onLeave} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                          Leave
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                )}
             </CardFooter>
         </Card>
     )

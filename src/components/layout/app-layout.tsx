@@ -23,6 +23,7 @@ import { SidebarNav } from './sidebar-nav';
 import { LogOut, UserCircle, Users, UserPlus, ListChecks } from 'lucide-react';
 import { useAuth, useAllChats } from '@/components/auth/auth-provider';
 import { usePathname, useRouter } from 'next/navigation';
+import { useToast } from '@/hooks/use-toast';
 import dynamic from 'next/dynamic';
 // Alias imports from ui/sheet to avoid potential naming conflicts with dynamically imported AlertDialog parts
 import { Sheet, SheetContent, SheetHeader as ActualSheetHeader, SheetTitle as ActualSheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -41,12 +42,39 @@ const DynamicAlertDialogTitle = dynamic(() => import('@/components/ui/alert-dial
 
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, signOutUser, loading } = useAuth();
+  const { user, signOutUser, loading, pendingConnectionRequestsCount } = useAuth();
   const { totalUnreadCount } = useAllChats();
   const pathname = usePathname();
   const router = useRouter();
+  const { toast } = useToast();
   const [isAccountOptionsOpen, setIsAccountOptionsOpen] = useState(false);
   const [isTodoListOpen, setIsTodoListOpen] = useState(false);
+
+  useEffect(() => {
+    if (!loading) {
+      const isAuthPage = pathname === '/signin' || pathname === '/signup' || pathname === '/accounts';
+      
+      // Check if current path or its parent requires authentication
+      const checkRequiresAuth = () => {
+        for (const item of mainNavItems) {
+          if (item.href === pathname && item.requiresAuth) return true;
+          if (item.subItems) {
+            for (const subItem of item.subItems) {
+              if (subItem.href === pathname && (subItem.requiresAuth || item.requiresAuth)) return true;
+            }
+          }
+        }
+        return false;
+      };
+
+      if (user && isAuthPage) {
+        router.replace('/');
+      } else if (!user && !isAuthPage && checkRequiresAuth()) {
+        toast({ title: "Login Required", description: "Please sign in to access this page." });
+        router.replace('/signin');
+      }
+    }
+  }, [user, loading, pathname, router, toast]);
 
   if (pathname === "/signin" || pathname === "/signup" || pathname === "/accounts") {
     return <>{children}</>;
@@ -75,7 +103,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const navItemsWithBadges = mainNavItems.map(item => {
     if (item.href === '/messages') {
-        return { ...item, badgeCount: totalUnreadCount };
+      return { ...item, badgeCount: totalUnreadCount };
+    }
+    if (item.href === '/connections') {
+      return {
+        ...item,
+        subItems: item.subItems?.map(subItem => {
+          if (subItem.href === '/connections') {
+            return { ...subItem, badgeCount: pendingConnectionRequestsCount || 0 };
+          }
+          return subItem;
+        })
+      };
     }
     return item;
   });
@@ -97,36 +136,36 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarContent>
           <SidebarSeparator />
           <SidebarFooter className="p-2">
-             <SidebarNav items={userNavItems} />
-             {user && !loading && (
-                <div className="mt-auto">
-                  <SidebarMenuButton
-                    tooltip={{ children: "Account Options", className: "capitalize" }}
-                    aria-label="Account Options"
-                    className="justify-start w-full"
-                    onClick={() => setIsAccountOptionsOpen(true)}
-                  >
-                    <Avatar className="h-5 w-5 mr-0" data-ai-hint="user avatar small">
-                      <AvatarImage src={user.avatarUrl || user.photoURL} alt={user.name || user.displayName || "User"} />
-                      <AvatarFallback>{getInitials(user.name || user.displayName)}</AvatarFallback>
-                    </Avatar>
-                    <span className="truncate">{user.name || user.displayName}</span>
-                  </SidebarMenuButton>
-                </div>
-             )}
-             {!user && !loading && (
-                <div className="mt-auto">
-                    <SidebarMenuButton
-                        tooltip={{ children: "Sign In / Sign Up", className: "capitalize" }}
-                        aria-label="Sign In / Sign Up"
-                        className="justify-start w-full"
-                        onClick={() => router.push('/signin')}
-                    >
-                        <UserCircle className="h-5 w-5" />
-                        <span className="truncate">Account</span>
-                    </SidebarMenuButton>
-                </div>
-             )}
+            <SidebarNav items={userNavItems} />
+            {user && !loading && (
+              <div className="mt-auto">
+                <SidebarMenuButton
+                  tooltip={{ children: "Account Options", className: "capitalize" }}
+                  aria-label="Account Options"
+                  className="justify-start w-full"
+                  onClick={() => setIsAccountOptionsOpen(true)}
+                >
+                  <Avatar className="h-5 w-5 mr-0" data-ai-hint="user avatar small">
+                    <AvatarImage src={user.avatarUrl || user.photoURL || undefined} alt={user.name || user.displayName || "User"} />
+                    <AvatarFallback>{getInitials(user.name || user.displayName)}</AvatarFallback>
+                  </Avatar>
+                  <span className="truncate">{user.name || user.displayName}</span>
+                </SidebarMenuButton>
+              </div>
+            )}
+            {!user && !loading && (
+              <div className="mt-auto">
+                <SidebarMenuButton
+                  tooltip={{ children: "Sign In / Sign Up", className: "capitalize" }}
+                  aria-label="Sign In / Sign Up"
+                  className="justify-start w-full"
+                  onClick={() => router.push('/signin')}
+                >
+                  <UserCircle className="h-5 w-5" />
+                  <span className="truncate">Account</span>
+                </SidebarMenuButton>
+              </div>
+            )}
           </SidebarFooter>
         </Sidebar>
         <SidebarInset className="flex flex-col">
@@ -136,12 +175,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               <Logo className="h-6 w-auto" />
             </Link>
             <div className="ml-auto">
-               {user && !loading && (
-                  <Avatar className="h-8 w-8" data-ai-hint="user avatar">
-                    <AvatarImage src={user.avatarUrl || user.photoURL} alt={user.name || user.displayName || "User"} />
-                    <AvatarFallback>{getInitials(user.name || user.displayName)}</AvatarFallback>
-                  </Avatar>
-                )}
+              {user && !loading && (
+                <Avatar className="h-8 w-8" data-ai-hint="user avatar">
+                  <AvatarImage src={user.avatarUrl || user.photoURL || undefined} alt={user.name || user.displayName || "User"} />
+                  <AvatarFallback>{getInitials(user.name || user.displayName)}</AvatarFallback>
+                </Avatar>
+              )}
             </div>
           </header>
           <ScrollArea className="flex-1">
@@ -154,14 +193,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
       <Sheet open={isTodoListOpen} onOpenChange={setIsTodoListOpen}>
         <SheetTrigger asChild>
-            <Button
+          <Button
             variant="default"
             size="icon"
             className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg z-50"
             aria-label="Open To-Do List"
-            >
+          >
             <ListChecks className="h-6 w-6" />
-            </Button>
+          </Button>
         </SheetTrigger>
         <SheetContent side="right" className="w-full sm:max-w-md p-0 border-l">
           <ActualSheetHeader className="sr-only">

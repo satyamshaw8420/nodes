@@ -165,6 +165,7 @@ export interface StudyQuestion {
   questionType: QuestionType;
   areCommentsEnabled: boolean;
   isPublic: boolean;
+  classroomId?: string;
   authorId: string;
   commentsCount: number;
   createdAt: Timestamp | FieldValue | Date;

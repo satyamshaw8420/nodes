@@ -153,7 +153,6 @@ export function ChatView({ chatId }: ChatViewProps) {
         senderAvatarUrl: senderAvatarUrl,
         content,
         timestamp: serverTimestamp(),
-        participantIds: chatDetails.participantIds, // REQUIRED for new security rule
       });
 
       // Update the parent chat document with last message details

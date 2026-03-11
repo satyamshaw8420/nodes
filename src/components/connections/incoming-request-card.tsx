@@ -11,7 +11,7 @@ import { useAuth } from '@/components/auth/auth-provider';
 import { useToast } from '@/hooks/use-toast';
 import { memo, useCallback } from 'react';
 import { db } from '@/lib/firebase/client';
-import { doc, writeBatch, collection, serverTimestamp, getDoc, runTransaction, deleteDoc, addDoc } from 'firebase/firestore';
+import { doc, writeBatch, collection, serverTimestamp, getDoc, runTransaction, deleteDoc, addDoc, query, where, getDocs } from 'firebase/firestore';
 
 interface IncomingRequestCardProps {
   request: Notification;
@@ -37,6 +37,16 @@ const IncomingRequestCardComponent = ({ request, onUpdate }: IncomingRequestCard
 
     try {
         if (action === 'accepted') {
+            // Find duplicate requests outside the transaction
+            const duplicateRequestsQuery = query(
+                collection(db, 'friendRequests'),
+                where('fromUserId', '==', request.actor.id),
+                where('toUserId', '==', currentUser.id),
+                where('status', '==', 'pending')
+            );
+            const duplicateSnapshot = await getDocs(duplicateRequestsQuery);
+            const duplicateRefs = duplicateSnapshot.docs.map(doc => doc.ref);
+
             await runTransaction(db, async (transaction) => {
                 const reqDoc = await transaction.get(requestRef);
                 if (!reqDoc.exists()) {
@@ -47,11 +57,20 @@ const IncomingRequestCardComponent = ({ request, onUpdate }: IncomingRequestCard
                 const currentUserConnectionRef = doc(db, 'users', currentUser.id, 'connections', request.actor.id);
                 transaction.set(currentUserConnectionRef, { connectedAt: serverTimestamp() });
                 
-                // 2. Delete the original friend request
+                // 2. Add connection to the other user's subcollection (bidirectional)
+                const otherUserConnectionRef = doc(db, 'users', request.actor.id, 'connections', currentUser.id);
+                transaction.set(otherUserConnectionRef, { connectedAt: serverTimestamp() });
+                
+                // 3. Delete the original friend request
                 transaction.delete(requestRef);
+                
+                // 4. Also clean up any duplicate requests in the opposite direction
+                duplicateRefs.forEach(ref => {
+                    transaction.delete(ref);
+                });
             });
 
-             // 3. Create a notification for the other user that it was accepted (outside transaction)
+            // Create a notification for the other user that it was accepted (outside transaction)
             await addDoc(collection(db, 'notifications'), {
                 recipientId: request.actor.id,
                 actor: {

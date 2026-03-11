@@ -35,6 +35,12 @@ const ALL_DOMAINS_OPTION = "all";
 async function getStudyQuestions(domain?: string): Promise<StudyQuestionType[]> {
     const questionsRef = collection(db, 'studyQuestions');
     let q;
+    
+    // We only want to fetch public questions that are NOT linked to a classroom.
+    // In Firestore, checking for 'non-existence' of a field is tricky without a specific structure.
+    // Workaround: We query all, and then filter in memory if the dataset is small, or we can add an `isClassroomQuestion` boolean.
+    // For now, let's filter after fetching to keep it simple and avoid needing new indexes immediately.
+    
     if (domain && domain !== ALL_DOMAINS_OPTION) {
       q = query(questionsRef, where('domain', '==', domain), orderBy('createdAt', 'desc'));
     } else {
@@ -43,7 +49,7 @@ async function getStudyQuestions(domain?: string): Promise<StudyQuestionType[]> 
   
     try {
       const querySnapshot = await getDocs(q);
-      return querySnapshot.docs.map(doc => {
+      const allDocs = querySnapshot.docs.map(doc => {
         const data = doc.data();
         return {
           id: doc.id,
@@ -51,6 +57,8 @@ async function getStudyQuestions(domain?: string): Promise<StudyQuestionType[]> 
           createdAt: (data.createdAt as Timestamp)?.toDate ? (data.createdAt as Timestamp).toDate() : new Date(),
         } as StudyQuestionType;
       });
+      // Filter out questions that have a classroomId or are not public
+      return allDocs.filter(q => !q.classroomId && q.isPublic);
     } catch (error: any) {
       if (error.message.includes('indexes')) {
         console.error("Firestore index required. Please check the console for a link to create it.", error);

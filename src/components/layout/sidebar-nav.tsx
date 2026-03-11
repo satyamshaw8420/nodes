@@ -31,7 +31,7 @@ export function SidebarNav({ items, className }: SidebarNavProps) {
   if (!items?.length) {
     return null;
   }
-  
+
   const getAccordionDefaultValue = (itemLabel: string, subItems: NavItem[] = []) => {
     if (subItems.some(subItem => (subItem.href === '/' && pathname === '/') || (subItem.href !== '/' && pathname.startsWith(subItem.href)))) {
       return itemLabel;
@@ -47,7 +47,7 @@ export function SidebarNav({ items, className }: SidebarNavProps) {
         const badgeCount = (item as any).badgeCount;
 
         if (item.subItems && item.subItems.length > 0) {
-          const isAnySubItemActive = item.subItems.some(subItem => 
+          const isAnySubItemActive = item.subItems.some(subItem =>
             (subItem.href === '/' && pathname === '/') || (subItem.href !== '/' && pathname.startsWith(subItem.href))
           );
           return (
@@ -69,6 +69,8 @@ export function SidebarNav({ items, className }: SidebarNavProps) {
                     {item.subItems.map((subItem, subIndex) => {
                       const SubIcon = subItem.icon;
                       const isSubActive = (subItem.href === '/' && pathname === '/') || (subItem.href !== '/' && pathname.startsWith(subItem.href));
+                      const subBadgeCount = (subItem as any).badgeCount;
+
                       return (
                         <SidebarMenuButton
                           key={subIndex}
@@ -77,11 +79,13 @@ export function SidebarNav({ items, className }: SidebarNavProps) {
                           tooltip={{ children: subItem.tooltip || subItem.label, className: "capitalize" }}
                           aria-label={subItem.label}
                           className="justify-start w-full h-8 text-xs font-normal pl-2" // Adjusted padding for sub-items
-                          variant="ghost" // Different visual style for sub-items
                         >
                           <Link href={subItem.href}>
-                             <SubIcon className="h-4 w-4" />
-                            <span className="truncate">{subItem.label}</span>
+                            <SubIcon className="h-4 w-4" />
+                            <span className="truncate flex-1">{subItem.label}</span>
+                            {subBadgeCount > 0 && (
+                              <SidebarMenuBadge>{subBadgeCount}</SidebarMenuBadge>
+                            )}
                           </Link>
                         </SidebarMenuButton>
                       );
@@ -106,9 +110,9 @@ export function SidebarNav({ items, className }: SidebarNavProps) {
                 <Link href={item.href}>
                   <Icon className="h-5 w-5" />
                   <span className="truncate">{item.label}</span>
-                   {badgeCount > 0 && (
-                        <SidebarMenuBadge>{badgeCount}</SidebarMenuBadge>
-                   )}
+                  {badgeCount > 0 && (
+                    <SidebarMenuBadge>{badgeCount}</SidebarMenuBadge>
+                  )}
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>

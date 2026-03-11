@@ -3,22 +3,33 @@ import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 
-const serviceAccount = JSON.parse(
-    process.env.FIREBASE_SERVICE_ACCOUNT_KEY as string
-);
+let adminApp: App | null = null;
 
-let adminApp: App;
+export function getAdminApp() {
+  if (adminApp) return adminApp;
 
-if (!getApps().length) {
-  adminApp = initializeApp({
-    credential: cert(serviceAccount),
-  });
-} else {
-  adminApp = getApps()[0];
+  try {
+    const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+    if (!serviceAccountKey) {
+      throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY is missing in environment variables.');
+    }
+
+    const serviceAccount = JSON.parse(serviceAccountKey);
+
+    const apps = getApps();
+    if (apps.length === 0) {
+      adminApp = initializeApp({
+        credential: cert(serviceAccount),
+      });
+    } else {
+      adminApp = apps[0];
+    }
+    return adminApp;
+  } catch (error) {
+    console.error('Firebase Admin initialization failed:', error);
+    throw error;
+  }
 }
 
-
-const adminDb = getFirestore(adminApp);
-const adminAuth = getAuth(adminApp);
-
-export { adminApp, adminDb, adminAuth };
+export const getAdminDb = () => getFirestore(getAdminApp());
+export const getAdminAuth = () => getAuth(getAdminApp());

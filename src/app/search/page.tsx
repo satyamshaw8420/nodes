@@ -2,7 +2,7 @@
 
 "use client"; 
 
-import React, { useState, useEffect, useCallback, useMemo, useContext } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useContext, useRef } from 'react';
 import { UserProfileCard } from '@/components/profile/user-profile-card';
 import { DiscoverFilters } from '@/components/discover/discover-filters';
 import type { User, Community, Meetup } from '@/types';
@@ -149,7 +149,14 @@ export default function SearchPage() {
   const [filters, setFilters] = useState<DiscoverFiltersValues>({ radius: 10, searchTerm: "", domain: "" });
 
   const [activeTab, setActiveTab] = useState("students");
-
+  
+  // Memoize the initial filters to prevent re-initialization of child components
+  const initialFiltersRef = useRef<DiscoverFiltersValues>(filters);
+  
+  useEffect(() => {
+    // Update the ref when filters change
+    initialFiltersRef.current = filters;
+  }, [filters]);
 
   const fetchUsers = useCallback(async (filtersToUse: DiscoverFiltersValues) => {
     setIsLoadingUsers(true);
@@ -227,7 +234,7 @@ export default function SearchPage() {
         </TabsList>
 
         <TabsContent value="students">
-          <DiscoverFilters onFilterChange={handleFilterChange} initialValues={filters}/>
+          <DiscoverFilters onFilterChange={handleFilterChange} initialValues={{ radius: 10, searchTerm: "", domain: "" }}/>
           <section id="students-section" className="mt-8">
             {isLoadingUsers ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -256,7 +263,7 @@ export default function SearchPage() {
         </TabsContent>
 
         <TabsContent value="communities">
-           <DiscoverFilters onFilterChange={handleFilterChange} initialValues={filters} showDomainFilter={false} showRadiusFilter={false} />
+           <DiscoverFilters onFilterChange={handleFilterChange} initialValues={{ radius: 10, searchTerm: "", domain: "" }} showDomainFilter={false} showRadiusFilter={false} />
           <section id="communities-section" className="mt-8">
             {isLoadingCommunities ? (
                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -285,7 +292,7 @@ export default function SearchPage() {
         </TabsContent>
 
         <TabsContent value="meetups">
-           <DiscoverFilters onFilterChange={handleFilterChange} initialValues={filters} showDomainFilter={false} />
+           <DiscoverFilters onFilterChange={handleFilterChange} initialValues={{ radius: 10, searchTerm: "", domain: "" }} showDomainFilter={false} />
           <section id="meetups-section" className="mt-8">
            {isLoadingMeetups ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

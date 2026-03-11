@@ -48,6 +48,7 @@ export function CreateCommunityForm() {
   });
 
   const onSubmit = async (values: CreateCommunityFormValues) => {
+    console.log("Submitting community with values:", values);
     if (!currentUser) {
       toast({
         title: "Authentication Required",
@@ -90,6 +91,15 @@ export function CreateCommunityForm() {
     }
   };
 
+  const onInvalid = (errors: any) => {
+    console.warn("Community form validation failed:", errors);
+    toast({
+        title: "Validation Error",
+        description: "Please fill in all required fields (Name, Description, Tags).",
+        variant: "destructive",
+    });
+  };
+
   return (
     <Card className="shadow-xl">
       <CardHeader>
@@ -101,7 +111,7 @@ export function CreateCommunityForm() {
         </CardDescription>
       </CardHeader>
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)}>
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
           <CardContent className="space-y-6">
             <FormField
               control={form.control}
@@ -192,11 +202,17 @@ export function CreateCommunityForm() {
               )}
             />
           </CardContent>
-          <CardFooter className="border-t pt-6">
-            <Button type="submit" disabled={isSubmitting || !currentUser} className="w-full sm:w-auto">
-              <PlusCircle className="mr-2 h-4 w-4" />
-              {isSubmitting ? "Creating..." : "Create Community"}
-            </Button>
+          <CardFooter className="border-t pt-6 flex justify-end">
+            {!currentUser ? (
+              <Button type="button" variant="outline" onClick={() => router.push('/signin')} className="w-full sm:w-auto">
+                Sign In to Create Community
+              </Button>
+            ) : (
+              <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto">
+                <PlusCircle className="mr-2 h-4 w-4" />
+                {isSubmitting ? "Creating..." : "Create Community"}
+              </Button>
+            )}
           </CardFooter>
         </form>
       </Form>

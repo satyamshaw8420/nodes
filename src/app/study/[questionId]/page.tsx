@@ -19,6 +19,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import { CodePreview } from '@/components/study/code-preview';
+import { executeCode } from '@/lib/piston';
 import { db } from '@/lib/firebase/client';
 import {
   doc,
@@ -36,8 +38,8 @@ import {
 
 
 const Editor = dynamic(() => import('@monaco-editor/react').then(mod => mod.Editor), {
-    ssr: false,
-    loading: () => <Skeleton className="h-[250px] w-full rounded-md" />,
+  ssr: false,
+  loading: () => <Skeleton className="h-[250px] w-full rounded-md" />,
 });
 
 
@@ -55,9 +57,13 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
   const [standardAnswer, setStandardAnswer] = useState('');
   const [differenceAnswerA, setDifferenceAnswerA] = useState('');
   const [differenceAnswerB, setDifferenceAnswerB] = useState('');
-  
+
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
-  
+  const [showPreview, setShowPreview] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [executionOutput, setExecutionOutput] = useState('');
+  const [isExecuting, setIsExecuting] = useState(false);
+
   useEffect(() => {
     setCodeAnswer(question.starterCode || '');
   }, [question.id, question.starterCode]);
@@ -93,22 +99,22 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
 
     setCommentsLoading(true);
     const commentsQuery = query(collection(db, 'studyQuestions', question.id, 'comments'), orderBy('createdAt', 'asc'));
-    
+
     const unsubscribe = onSnapshot(commentsQuery, (snapshot) => {
-        const fetchedComments: Comment[] = [];
-        snapshot.forEach((doc) => {
-            const data = doc.data();
-            fetchedComments.push({
-                id: doc.id,
-                ...data
-            } as Comment);
-        });
-        setComments(fetchedComments);
-        setCommentsLoading(false);
+      const fetchedComments: Comment[] = [];
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        fetchedComments.push({
+          id: doc.id,
+          ...data
+        } as Comment);
+      });
+      setComments(fetchedComments);
+      setCommentsLoading(false);
     }, (error) => {
-        console.error("Error fetching comments:", error);
-        toast({ title: 'Error', description: 'Could not load comments.', variant: 'destructive'});
-        setCommentsLoading(false);
+      console.error("Error fetching comments:", error);
+      toast({ title: 'Error', description: 'Could not load comments.', variant: 'destructive' });
+      setCommentsLoading(false);
     });
 
     return () => unsubscribe();
@@ -120,159 +126,223 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
     setIsSubmittingComment(true);
 
     try {
-        const batch = writeBatch(db);
-        const questionRef = doc(db, 'studyQuestions', question.id);
-        const commentRef = doc(collection(questionRef, 'comments'));
-        
-        batch.set(commentRef, {
-            postId: question.id, // Keep postId for consistency with other comment types if needed
-            userId: currentUser.id,
-            userName: currentUser.name || "User",
-            userAvatarUrl: currentUser.avatarUrl || `https://placehold.co/40x40.png`,
-            content: commentText,
-            createdAt: serverTimestamp(),
-        });
-        
-        batch.update(questionRef, { commentsCount: increment(1) });
-        
-        await batch.commit();
+      const batch = writeBatch(db);
+      const questionRef = doc(db, 'studyQuestions', question.id);
+      const commentRef = doc(collection(questionRef, 'comments'));
+
+      batch.set(commentRef, {
+        postId: question.id, // Keep postId for consistency with other comment types if needed
+        userId: currentUser.id,
+        userName: currentUser.name || "User",
+        userAvatarUrl: currentUser.avatarUrl || `https://placehold.co/40x40.png`,
+        content: commentText,
+        createdAt: serverTimestamp(),
+      });
+
+      batch.update(questionRef, { commentsCount: increment(1) });
+
+      await batch.commit();
 
     } catch (error) {
-        console.error("Error submitting comment:", error);
-        toast({ title: 'Error', description: 'Could not submit your comment.', variant: 'destructive'});
+      console.error("Error submitting comment:", error);
+      toast({ title: 'Error', description: 'Could not submit your comment.', variant: 'destructive' });
     } finally {
-        setIsSubmittingComment(false);
+      setIsSubmittingComment(false);
     }
 
   }, [currentUser, question.id, toast]);
 
-  const handleRunCode = useCallback(() => {
+  const handleRunCode = useCallback(async () => {
+    const webLanguages = ['html', 'css', 'javascript'];
+    const isWeb = webLanguages.includes(selectedLanguage);
+
+    setShowPreview(true);
+
+    if (isWeb) {
+      toast({
+        title: "Running Code",
+        description: `Generating preview for your ${selectedLanguage} code...`,
+      });
+      return;
+    }
+
+    // Server-side execution via Piston
+    setIsExecuting(true);
+    setExecutionOutput('Executing code... please wait.');
+
     toast({
-      title: "Run Code (Simulated)",
-      description: `Running ${selectedLanguage} code... (This is a UI demonstration)`,
+      title: "Executing Code",
+      description: `Sending your ${selectedLanguage} code to the server...`,
     });
-    console.log("Simulated Run Code:", { language: selectedLanguage, code: codeAnswer });
+
+    const result = await executeCode(selectedLanguage, codeAnswer);
+
+    if (result) {
+      setExecutionOutput(result.run.output || 'Code executed successfully with no output.');
+    } else {
+      setExecutionOutput('Error: Failed to execute code via Piston API.');
+    }
+    setIsExecuting(false);
   }, [selectedLanguage, codeAnswer, toast]);
 
-  const handleSubmitSolution = useCallback(() => {
-     let solution: any;
-     let solutionType = question.questionType;
+  const handleSubmitSolution = useCallback(async () => {
+    if (!currentUser) {
+      toast({ title: "Error", description: "You must be logged in to submit a solution.", variant: "destructive" });
+      return;
+    }
 
-     switch(question.questionType) {
-        case 'coding':
-            solution = codeAnswer;
-            break;
-        case 'standard':
-            solution = standardAnswer;
-            break;
-        case 'difference':
-            solution = { topicA: differenceAnswerA, topicB: differenceAnswerB };
-            break;
-     }
+    setIsSubmitting(true);
+    let solution: any;
+    let solutionType = question.questionType;
 
-     toast({
-      title: "Submit Solution (Simulated)",
-      description: `Submitting your solution... (This is a UI demonstration)`,
-    });
-    console.log("Simulated Submit Solution:", { type: solutionType, solution });
-  }, [question.questionType, codeAnswer, standardAnswer, differenceAnswerA, differenceAnswerB, toast]);
+    switch (question.questionType) {
+      case 'coding':
+        solution = codeAnswer;
+        break;
+      case 'standard':
+        solution = standardAnswer;
+        break;
+      case 'difference':
+        solution = { topicA: differenceAnswerA, topicB: differenceAnswerB };
+        break;
+    }
+
+    try {
+      await addDoc(collection(db, 'submissions'), {
+        questionId: question.id,
+        userId: currentUser.id,
+        userName: currentUser.name || "User",
+        solution,
+        language: solutionType === 'coding' ? selectedLanguage : null,
+        type: solutionType,
+        createdAt: serverTimestamp(),
+        ...(question.classroomId && { classroomId: question.classroomId }),
+      });
+
+      toast({
+        title: "Success",
+        description: "Your solution has been submitted successfully!",
+      });
+    } catch (error: any) {
+      console.error("Error submitting solution:", error);
+      toast({
+        title: "Error",
+        description: error.message || "Failed to submit solution.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [currentUser, question.id, question.questionType, codeAnswer, standardAnswer, differenceAnswerA, differenceAnswerB, selectedLanguage, toast]);
 
   const renderAnswerSection = () => {
     if (!showAnswer) return null;
-    
-    switch(question.questionType) {
-        case 'standard':
-            return <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.answerText}</p>;
-        case 'coding':
-            return <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.answerText}</p>;
-        case 'difference':
-            return (
-                <div className="space-y-4">
-                    {question.sharedContext && <p className="text-sm italic text-muted-foreground">{question.sharedContext}</p>}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="p-3 border rounded-md">
-                           <h5 className="font-semibold text-sm mb-1">{question.questionText.split('vs.')[0]?.trim() || 'Topic 1'}</h5>
-                           <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.topicA}</p>
-                        </div>
-                        <div className="p-3 border rounded-md">
-                           <h5 className="font-semibold text-sm mb-1">{question.questionText.split('vs.')[1]?.trim() || 'Topic 2'}</h5>
-                           <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.topicB}</p>
-                        </div>
-                    </div>
-                </div>
-            )
-        default:
-            return null;
+
+    switch (question.questionType) {
+      case 'standard':
+        return <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.answerText}</p>;
+      case 'coding':
+        return <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.answerText}</p>;
+      case 'difference':
+        return (
+          <div className="space-y-4">
+            {question.sharedContext && <p className="text-sm italic text-muted-foreground">{question.sharedContext}</p>}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-3 border rounded-md">
+                <h5 className="font-semibold text-sm mb-1">{question.questionText.split('vs.')[0]?.trim() || 'Topic 1'}</h5>
+                <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.topicA}</p>
+              </div>
+              <div className="p-3 border rounded-md">
+                <h5 className="font-semibold text-sm mb-1">{question.questionText.split('vs.')[1]?.trim() || 'Topic 2'}</h5>
+                <p className="text-sm text-foreground/90 whitespace-pre-wrap">{question.topicB}</p>
+              </div>
+            </div>
+          </div>
+        )
+      default:
+        return null;
     }
   }
 
   const renderSolveSection = () => {
-     switch(question.questionType) {
-        case 'coding':
-            return (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                <div>
-                  <Label htmlFor={`language-select-${question.id}`} className="mb-1.5 block text-sm font-medium">Language</Label>
-                  <Select value={selectedLanguage} onValueChange={setSelectedLanguage}>
-                    <SelectTrigger id={`language-select-${question.id}`} className="w-full md:w-[200px]">
-                      <SelectValue placeholder="Select language" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="javascript">JavaScript</SelectItem>
-                      <SelectItem value="python">Python</SelectItem>
-                      <SelectItem value="java">Java</SelectItem>
-                      <SelectItem value="cpp">C++</SelectItem>
-                      <SelectItem value="html">HTML</SelectItem>
-                      <SelectItem value="css">CSS</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+    switch (question.questionType) {
+      case 'coding':
+        return (
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              <div>
+                <Label htmlFor={`language-select-${question.id}`} className="mb-1.5 block text-sm font-medium">Language</Label>
+                <Select value={selectedLanguage} onValueChange={setSelectedLanguage}>
+                  <SelectTrigger id={`language-select-${question.id}`} className="w-full md:w-[200px]">
+                    <SelectValue placeholder="Select language" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="javascript">JavaScript</SelectItem>
+                    <SelectItem value="python">Python</SelectItem>
+                    <SelectItem value="java">Java</SelectItem>
+                    <SelectItem value="cpp">C++</SelectItem>
+                    <SelectItem value="html">HTML</SelectItem>
+                    <SelectItem value="css">CSS</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="mb-4 rounded-md overflow-hidden border">
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-4">
+              <div className="rounded-md overflow-hidden border">
                 <Label htmlFor={`code-editor-${question.id}`} className="sr-only">Your Code</Label>
-                 <Editor
-                    height="300px"
-                    language={selectedLanguage}
-                    value={codeAnswer}
-                    onChange={(value) => setCodeAnswer(value || '')}
-                    theme="vs-dark"
-                    options={{ minimap: { enabled: false } }}
+                <Editor
+                  height="400px"
+                  language={selectedLanguage}
+                  value={codeAnswer}
+                  onChange={(value) => setCodeAnswer(value || '')}
+                  theme="vs-dark"
+                  options={{ minimap: { enabled: false }, fontSize: 14 }}
                 />
               </div>
-            </>
-          );
-        case 'standard':
-            return (
-                <div className="mb-4">
-                    <Label htmlFor={`answer-textarea-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Answer</Label>
-                    <Textarea
-                    id={`answer-textarea-${question.id}`}
-                    placeholder="Type your detailed answer here..."
-                    value={standardAnswer}
-                    onChange={(e) => setStandardAnswer(e.target.value)}
-                    className="min-h-[200px]"
-                    />
+              {showPreview && (
+                <div className="h-[400px]">
+                  <CodePreview
+                    code={codeAnswer}
+                    language={selectedLanguage}
+                    output={executionOutput}
+                    isWebLanguage={['html', 'css', 'javascript'].includes(selectedLanguage)}
+                  />
                 </div>
-            );
-        case 'difference':
-            return (
-                <div className="space-y-4">
-                    {question.sharedContext && <p className="text-sm italic text-muted-foreground">Context: {question.sharedContext}</p>}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <Label htmlFor={`diff-A-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Explanation for: {question.questionText.split('vs.')[0]?.trim() || 'Topic 1'}</Label>
-                            <Textarea id={`diff-A-${question.id}`} value={differenceAnswerA} onChange={e => setDifferenceAnswerA(e.target.value)} className="min-h-[200px]" />
-                        </div>
-                         <div>
-                            <Label htmlFor={`diff-B-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Explanation for: {question.questionText.split('vs.')[1]?.trim() || 'Topic 2'}</Label>
-                            <Textarea id={`diff-B-${question.id}`} value={differenceAnswerB} onChange={e => setDifferenceAnswerB(e.target.value)} className="min-h-[200px]" />
-                        </div>
-                    </div>
-                </div>
-            )
-        default: return null;
-     }
+              )}
+            </div>
+          </>
+        );
+      case 'standard':
+        return (
+          <div className="mb-4">
+            <Label htmlFor={`answer-textarea-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Answer</Label>
+            <Textarea
+              id={`answer-textarea-${question.id}`}
+              placeholder="Type your detailed answer here..."
+              value={standardAnswer}
+              onChange={(e) => setStandardAnswer(e.target.value)}
+              className="min-h-[200px]"
+            />
+          </div>
+        );
+      case 'difference':
+        return (
+          <div className="space-y-4">
+            {question.sharedContext && <p className="text-sm italic text-muted-foreground">Context: {question.sharedContext}</p>}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <Label htmlFor={`diff-A-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Explanation for: {question.questionText.split('vs.')[0]?.trim() || 'Topic 1'}</Label>
+                <Textarea id={`diff-A-${question.id}`} value={differenceAnswerA} onChange={e => setDifferenceAnswerA(e.target.value)} className="min-h-[200px]" />
+              </div>
+              <div>
+                <Label htmlFor={`diff-B-${question.id}`} className="mb-1.5 block text-sm font-medium">Your Explanation for: {question.questionText.split('vs.')[1]?.trim() || 'Topic 2'}</Label>
+                <Textarea id={`diff-B-${question.id}`} value={differenceAnswerB} onChange={e => setDifferenceAnswerB(e.target.value)} className="min-h-[200px]" />
+              </div>
+            </div>
+          </div>
+        )
+      default: return null;
+    }
   }
 
 
@@ -280,13 +350,13 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
     <Card className="shadow-lg">
       <CardHeader>
         <CardTitle className="text-xl font-semibold text-foreground">{question.questionText}</CardTitle>
-         <div className="flex items-center gap-2">
-            <Badge variant="outline" className="w-fit">{question.domain}</Badge>
-            <Badge variant="secondary" className="w-fit capitalize flex items-center gap-1">
-                <Columns className="w-3 h-3" />
-                {question.questionType}
-            </Badge>
-         </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="w-fit">{question.domain}</Badge>
+          <Badge variant="secondary" className="w-fit capitalize flex items-center gap-1">
+            <Columns className="w-3 h-3" />
+            {question.questionType}
+          </Badge>
+        </div>
       </CardHeader>
       <CardContent>
         {showAnswer && (
@@ -302,17 +372,17 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
 
         <div className="mt-6 pt-6 border-t">
           <h4 className="font-medium text-lg text-foreground mb-4">Solve this problem:</h4>
-          
+
           {renderSolveSection()}
 
           <div className="flex flex-col sm:flex-row gap-3 mt-4">
-             {question.questionType === 'coding' && (
-                 <Button variant="secondary" onClick={handleRunCode} className="w-full sm:w-auto">
-                    <Play className="mr-2 h-4 w-4" /> Run Code
-                </Button>
+            {question.questionType === 'coding' && (
+              <Button variant="secondary" onClick={handleRunCode} className="w-full sm:w-auto" disabled={isSubmitting || isExecuting}>
+                <Play className="mr-2 h-4 w-4" /> {isExecuting ? 'Running...' : (showPreview ? 'Update Preview' : 'Run Code')}
+              </Button>
             )}
-            <Button onClick={handleSubmitSolution} className="w-full sm:w-auto">
-              <SendHorizontal className="mr-2 h-4 w-4" /> Submit Solution
+            <Button onClick={handleSubmitSolution} className="w-full sm:w-auto" disabled={isSubmitting || isExecuting}>
+              <SendHorizontal className="mr-2 h-4 w-4" /> {isSubmitting ? 'Submitting...' : 'Submit Solution'}
             </Button>
           </div>
           {question.questionType === 'coding' && (
@@ -331,9 +401,9 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
 
         {showComments && (
           <div className="w-full mt-3">
-            <Separator className="mb-3"/>
+            <Separator className="mb-3" />
             {commentsLoading ? (
-                <p className="text-xs text-muted-foreground text-center py-2">Loading comments...</p>
+              <p className="text-xs text-muted-foreground text-center py-2">Loading comments...</p>
             ) : comments.length > 0 ? (
               <div className="space-y-2 max-h-80 overflow-y-auto pr-1 mb-3">
                 {comments.map(comment => (
@@ -344,11 +414,11 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
               <p className="text-xs text-muted-foreground text-center py-2">No discussions yet. Start one!</p>
             )}
             {currentUser && question.areCommentsEnabled ? (
-                <CommentInput
+              <CommentInput
                 postId={question.id}
                 onCommentSubmit={handleCommentSubmit}
                 isSubmitting={isSubmittingComment}
-                />
+              />
             ) : (
               <p className="text-xs text-muted-foreground text-center py-2">
                 {!currentUser ? 'Please sign in to join the discussion.' : 'Discussions are disabled for this question.'}
@@ -363,75 +433,75 @@ function StudyQuestionView({ question }: { question: StudyQuestion }) {
 
 
 export default function StudyQuestionPage() {
-    const params = useParams();
-    const router = useRouter();
-    const questionId = params.questionId as string;
-    const [question, setQuestion] = useState<StudyQuestion | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
+  const params = useParams();
+  const router = useRouter();
+  const questionId = params.questionId as string;
+  const [question, setQuestion] = useState<StudyQuestion | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-    useEffect(() => {
-        setIsLoading(true);
-        if (questionId) {
-            const questionDocRef = doc(db, 'studyQuestions', questionId);
-            const unsubscribe = onSnapshot(questionDocRef, (docSnap) => {
-                if (docSnap.exists()) {
-                    const data = docSnap.data();
-                    setQuestion({
-                        id: docSnap.id,
-                        ...data,
-                        createdAt: (data.createdAt as Timestamp)?.toDate ? (data.createdAt as Timestamp).toDate() : new Date(),
-                    } as StudyQuestion);
-                } else {
-                    setQuestion(null);
-                }
-                setIsLoading(false);
-            }, (error) => {
-                console.error("Error fetching question:", error);
-                setQuestion(null);
-                setIsLoading(false);
-            });
-            return () => unsubscribe();
+  useEffect(() => {
+    setIsLoading(true);
+    if (questionId) {
+      const questionDocRef = doc(db, 'studyQuestions', questionId);
+      const unsubscribe = onSnapshot(questionDocRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setQuestion({
+            id: docSnap.id,
+            ...data,
+            createdAt: (data.createdAt as Timestamp)?.toDate ? (data.createdAt as Timestamp).toDate() : new Date(),
+          } as StudyQuestion);
         } else {
-             setIsLoading(false);
+          setQuestion(null);
         }
-    }, [questionId]);
-    
-    if (isLoading) {
-        return (
-            <div className="max-w-4xl mx-auto">
-                <Skeleton className="h-9 w-24 mb-6" />
-                <Card className="shadow-lg">
-                    <CardHeader>
-                        <Skeleton className="h-7 w-3/4 mb-2" />
-                        <Skeleton className="h-5 w-24" />
-                    </CardHeader>
-                    <CardContent>
-                        <Skeleton className="h-9 w-32 mb-6" />
-                        <Skeleton className="h-64 w-full" />
-                    </CardContent>
-                </Card>
-            </div>
-        );
+        setIsLoading(false);
+      }, (error) => {
+        console.error("Error fetching question:", error);
+        setQuestion(null);
+        setIsLoading(false);
+      });
+      return () => unsubscribe();
+    } else {
+      setIsLoading(false);
     }
-    
-    if (!question) {
-        return (
-            <div className="max-w-4xl mx-auto text-center">
-                <h1 className="text-2xl font-bold">Question not found</h1>
-                <p className="text-muted-foreground">The requested study question could not be found.</p>
-                <Button asChild className="mt-4">
-                    <Link href="/study">Back to Study Hub</Link>
-                </Button>
-            </div>
-        )
-    }
+  }, [questionId]);
 
+  if (isLoading) {
     return (
-        <div className="max-w-4xl mx-auto">
-             <Button variant="outline" onClick={() => router.back()} className="mb-6">
-                <ArrowLeft className="mr-2 h-4 w-4" /> Back to Questions
-            </Button>
-            <StudyQuestionView question={question} />
-        </div>
+      <div className="max-w-4xl mx-auto">
+        <Skeleton className="h-9 w-24 mb-6" />
+        <Card className="shadow-lg">
+          <CardHeader>
+            <Skeleton className="h-7 w-3/4 mb-2" />
+            <Skeleton className="h-5 w-24" />
+          </CardHeader>
+          <CardContent>
+            <Skeleton className="h-9 w-32 mb-6" />
+            <Skeleton className="h-64 w-full" />
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (!question) {
+    return (
+      <div className="max-w-4xl mx-auto text-center">
+        <h1 className="text-2xl font-bold">Question not found</h1>
+        <p className="text-muted-foreground">The requested study question could not be found.</p>
+        <Button asChild className="mt-4">
+          <Link href="/study">Back to Study Hub</Link>
+        </Button>
+      </div>
     )
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto">
+      <Button variant="outline" onClick={() => router.back()} className="mb-6">
+        <ArrowLeft className="mr-2 h-4 w-4" /> Back to Questions
+      </Button>
+      <StudyQuestionView question={question} />
+    </div>
+  )
 }

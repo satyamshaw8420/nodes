@@ -12,11 +12,12 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import type { User } from "@/types";
-import { Save, Camera } from "lucide-react"; 
+import { Save, Camera, Trash } from "lucide-react";
 import Image from "next/image";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { domainOptions, streamOptions } from "@/lib/constants";
+import { ImageCropper } from "./image-cropper";
 
 
 const fileSchema = typeof window !== 'undefined' ? z.instanceof(FileList).optional() : z.any().optional();
@@ -35,19 +36,23 @@ const profileSchema = z.object({
 type ProfileFormValues = z.infer<typeof profileSchema>;
 
 interface ProfileFormProps {
-  user: User; 
+  user: User;
   onUpdateSuccess?: () => void;
 }
 
 export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormProps) {
   const { toast } = useToast();
-  const { user: authUser, updateUserProfile, loading: authLoading } = useAuth(); 
-  
+  const { user: authUser, updateUserProfile, loading: authLoading } = useAuth();
+
   const currentUser = authUser && authUser.id === initialUser.id ? authUser : initialUser;
 
   const [profilePreview, setProfilePreview] = useState<string | null>(currentUser.avatarUrl);
   const [backgroundPreview, setBackgroundPreview] = useState<string | null>(currentUser.backgroundUrl || null);
-  
+
+  const [isCropperOpen, setIsCropperOpen] = useState(false);
+  const [imageToCrop, setImageToCrop] = useState<string | null>(null);
+  const [isBannerDeleted, setIsBannerDeleted] = useState(false);
+
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const backgroundInputRef = useRef<HTMLInputElement>(null);
 
@@ -77,6 +82,7 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
     });
     setProfilePreview(currentUser.avatarUrl);
     setBackgroundPreview(currentUser.backgroundUrl || null);
+    setIsBannerDeleted(false);
   }, [currentUser, form]);
 
 
@@ -101,18 +107,25 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
         bio: values.bio,
       };
 
+      if (isBannerDeleted) {
+        updatedDetails.backgroundUrl = ""; // Or null, depending on backend requirement
+      }
+
       if (values.avatarFile?.[0]) {
         // Placeholder for file upload logic
-        updatedDetails.avatarUrl = profilePreview; 
+        updatedDetails.avatarUrl = profilePreview ?? undefined;
       }
 
       if (values.backgroundFile?.[0]) {
         // Placeholder for file upload logic
-        updatedDetails.backgroundUrl = backgroundPreview;
+        updatedDetails.backgroundUrl = backgroundPreview ?? undefined;
+      } else if (!isBannerDeleted) {
+        // If not explicitly deleted and no new file, keep the existing one
+        // (Handled by Partial<User> usually, but being explicit)
       }
-      
+
       await updateUserProfile(updatedDetails);
-      
+
       toast({
         title: "Profile Updated!",
         description: "Your profile has been successfully saved.",
@@ -123,8 +136,8 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
       }
 
     } catch (error) {
-       console.error("Error updating profile:", error);
-       toast({ title: "Update Failed", description: "Could not save your profile. Please try again.", variant: "destructive"});
+      console.error("Error updating profile:", error);
+      toast({ title: "Update Failed", description: "Could not save your profile. Please try again.", variant: "destructive" });
     }
   };
 
@@ -139,105 +152,122 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 items-center">
-            <FormItem>
-              <FormLabel>Profile Picture</FormLabel>
-              <div
-                className="mt-2 relative w-32 h-32 rounded-full overflow-hidden ring-2 ring-primary ring-offset-2 group cursor-pointer"
-                onClick={() => avatarInputRef.current?.click()}
-                data-ai-hint="profile picture preview"
-              >
-                <Image 
-                  src={profilePreview || 'https://placehold.co/200x200.png'} 
-                  alt="Profile Preview" 
-                  fill 
-                  style={{objectFit: 'cover'}} 
-                  sizes="128px" 
-                />
-                <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                  <Camera className="w-8 h-8 text-white" />
-                </div>
-              </div>
-              <FormField
-                control={form.control}
-                name="avatarFile"
-                render={({ field }) => (
-                  <FormControl>
-                    <Input 
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      ref={avatarInputRef}
-                      onChange={(e) => {
-                        field.onChange(e.target.files);
-                        if (e.target.files && e.target.files[0]) {
-                          const file = e.target.files[0];
-                          const reader = new FileReader();
-                          reader.onloadend = () => {
-                            setProfilePreview(reader.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        } else {
-                          setProfilePreview(currentUser.avatarUrl);
-                        }
-                      }}
-                    />
-                  </FormControl>
-                )}
+          <FormItem>
+            <FormLabel>Profile Picture</FormLabel>
+            <div
+              className="mt-2 relative w-32 h-32 rounded-full overflow-hidden ring-2 ring-primary ring-offset-2 group cursor-pointer"
+              onClick={() => avatarInputRef.current?.click()}
+              data-ai-hint="profile picture preview"
+            >
+              <Image
+                src={profilePreview || 'https://placehold.co/200x200.png'}
+                alt="Profile Preview"
+                fill
+                style={{ objectFit: 'cover' }}
+                sizes="128px"
               />
-              <FormMessage />
-            </FormItem>
+              <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <Camera className="w-8 h-8 text-white" />
+              </div>
+            </div>
+            <FormField
+              control={form.control}
+              name="avatarFile"
+              render={({ field }) => (
+                <FormControl>
+                  <Input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    ref={avatarInputRef}
+                    onChange={(e) => {
+                      field.onChange(e.target.files);
+                      if (e.target.files && e.target.files[0]) {
+                        const file = e.target.files[0];
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                          setProfilePreview(reader.result as string);
+                        };
+                        reader.readAsDataURL(file);
+                      } else {
+                        setProfilePreview(currentUser.avatarUrl);
+                      }
+                    }}
+                  />
+                </FormControl>
+              )}
+            />
+            <FormMessage />
+          </FormItem>
 
           <FormItem>
             <FormLabel>Background Picture</FormLabel>
-            <div 
+            <div
               className="mt-2 w-full aspect-[16/6] relative rounded-lg overflow-hidden border group bg-muted"
               data-ai-hint="background image banner"
             >
               {backgroundPreview ? (
-                <Image src={backgroundPreview} alt="Background Preview" fill style={{objectFit: 'cover'}} sizes="(max-width: 768px) 100vw, 50vw"/>
+                <Image src={backgroundPreview} alt="Background Preview" fill style={{ objectFit: 'cover' }} sizes="(max-width: 768px) 100vw, 50vw" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
                   No background set
                 </div>
               )}
-               <div 
-                  className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                  onClick={() => backgroundInputRef.current?.click()}
-                >
-                  <Button type="button" variant="secondary" size="sm">
-                    <Camera className="mr-2 h-4 w-4" /> Change Banner
+              <div
+                className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                onClick={() => backgroundInputRef.current?.click()}
+              >
+                <Button type="button" variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); backgroundInputRef.current?.click(); }}>
+                  <Camera className="mr-2 h-4 w-4" /> Change Banner
+                </Button>
+                {backgroundPreview && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="ml-2"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBackgroundPreview(null);
+                      setIsBannerDeleted(true);
+                      form.setValue('backgroundFile', undefined);
+                    }}
+                  >
+                    <Trash className="mr-2 h-4 w-4" /> Remove
                   </Button>
-                </div>
-            </div>
-             <FormField
-                control={form.control}
-                name="backgroundFile"
-                render={({ field }) => (
-                  <FormControl>
-                    <Input 
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      ref={backgroundInputRef}
-                      onChange={(e) => {
-                        field.onChange(e.target.files);
-                        if (e.target.files && e.target.files[0]) {
-                          const file = e.target.files[0];
-                          const reader = new FileReader();
-                          reader.onloadend = () => {
-                            setBackgroundPreview(reader.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        } else {
-                          setBackgroundPreview(currentUser.backgroundUrl || null);
-                        }
-                      }}
-                    />
-                  </FormControl>
                 )}
-              />
+              </div>
+            </div>
+            <FormField
+              control={form.control}
+              name="backgroundFile"
+              render={({ field }) => (
+                <FormControl>
+                  <Input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    ref={backgroundInputRef}
+                    onChange={(e) => {
+                      field.onChange(e.target.files);
+                      if (e.target.files && e.target.files[0]) {
+                        const file = e.target.files[0];
+                        const reader = new FileReader();
+                        reader.onloadend = () => {
+                          setImageToCrop(reader.result as string);
+                          setIsCropperOpen(true);
+                        };
+                        reader.readAsDataURL(file);
+                      } else {
+                        setBackgroundPreview(currentUser.backgroundUrl || null);
+                      }
+                    }}
+                  />
+                </FormControl>
+              )}
+            />
             <FormMessage />
           </FormItem>
         </div>
@@ -285,7 +315,7 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
             render={({ field }) => (
               <FormItem>
                 <FormLabel>Stream/Specialization</FormLabel>
-                 <Select onValueChange={field.onChange} defaultValue={field.value}>
+                <Select onValueChange={field.onChange} defaultValue={field.value}>
                   <FormControl>
                     <SelectTrigger>
                       <SelectValue placeholder="Select your stream/specialization" />
@@ -325,7 +355,7 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
             <FormItem>
               <FormLabel>Connection Radius Preference: {value} km</FormLabel>
               <FormControl>
-                 <Slider
+                <Slider
                   value={[value]}
                   max={100}
                   min={1}
@@ -359,6 +389,18 @@ export function ProfileForm({ user: initialUser, onUpdateSuccess }: ProfileFormP
           {form.formState.isSubmitting ? "Saving..." : "Save Changes"}
         </Button>
       </form>
+
+      {imageToCrop && (
+        <ImageCropper
+          image={imageToCrop}
+          isOpen={isCropperOpen}
+          onClose={() => setIsCropperOpen(false)}
+          onCropComplete={(croppedImage) => {
+            setBackgroundPreview(croppedImage);
+            // We can also potentially update the form value if we want to send the cropped blob as a file
+          }}
+        />
+      )}
     </Form>
   );
 }

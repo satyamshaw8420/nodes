@@ -47,8 +47,8 @@ async function getUserPosts(userId: string): Promise<Post[]> {
   return posts;
 }
 
-export default function UserProfilePage({ params }: { params: { userId: string } }) {
-  const userId = params.userId;
+export default function UserProfilePage({ params }: { params: Promise<{ userId: string }> }) {
+  const { userId } = React.use(params);
   const router = useRouter();
   const { user: currentUser } = useAuth();
   const { blockedUserIds } = useBlockedUsers();

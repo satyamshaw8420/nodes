@@ -17,62 +17,119 @@ type FeedTab = "everyone" | "friends" | "communities";
 async function getPostsForEveryone(blockedUserIds?: string[]): Promise<Post[]> {
   const postsRef = collection(db, 'posts');
   let q = query(postsRef, orderBy('timestamp', 'desc'), limit(50));
-  
+
   const querySnapshot = await getDocs(q);
   let allPosts: Post[] = [];
   querySnapshot.forEach((doc) => {
-      const data = doc.data();
-      allPosts.push({ 
-          id: doc.id, 
-          ...data,
-          timestamp: (data.timestamp as any)?.toDate().toISOString() || new Date().toISOString()
-      } as Post);
+    const data = doc.data();
+    allPosts.push({
+      id: doc.id,
+      ...data,
+      timestamp: (data.timestamp as any)?.toDate().toISOString() || new Date().toISOString()
+    } as Post);
   });
 
   if (blockedUserIds && blockedUserIds.length > 0) {
     return allPosts.filter(post => !blockedUserIds.includes(post.userId));
   }
-  
+
   return allPosts;
 }
 
 async function getPostsFromFriends(currentUserId: string, blockedUserIds: string[]): Promise<Post[]> {
-  // This would require a "friends" subcollection on the user document.
-  // For now, returning an empty array as per instructions.
-  console.warn("Friend feed not implemented. Requires friends list in Firestore.");
-  return Promise.resolve([]); 
+  try {
+    const connectionsRef = collection(db, 'users', currentUserId, 'connections');
+    const connectionsSnapshot = await getDocs(connectionsRef);
+    const friendIds = connectionsSnapshot.docs.map(doc => doc.id);
+
+    if (friendIds.length === 0) return [];
+
+    const friendIdsBatch = friendIds.slice(0, 30);
+    const postsRef = collection(db, 'posts');
+
+    // Attempt the optimal query first
+    try {
+      const q = query(
+        postsRef,
+        where('userId', 'in', friendIdsBatch),
+        orderBy('timestamp', 'desc'),
+        limit(50)
+      );
+      const querySnapshot = await getDocs(q);
+      const friendPosts: Post[] = [];
+      querySnapshot.forEach((doc) => {
+        const data = doc.data();
+        friendPosts.push({
+          id: doc.id,
+          ...data,
+          timestamp: (data.timestamp as any)?.toDate?.()
+            ? (data.timestamp as any).toDate().toISOString()
+            : (typeof data.timestamp === 'string' ? data.timestamp : new Date().toISOString())
+        } as Post);
+      });
+      return friendPosts.filter(post => !blockedUserIds.includes(post.userId));
+    } catch (indexError: any) {
+      if (indexError.code === 'failed-precondition' || indexError.message.includes('index')) {
+        console.warn("Index missing for friend feed, falling back to client-side sort:", indexError.message);
+        const qFallback = query(
+          postsRef,
+          where('userId', 'in', friendIdsBatch),
+          limit(50)
+        );
+        const querySnapshot = await getDocs(qFallback);
+        const friendPosts: Post[] = [];
+        querySnapshot.forEach((doc) => {
+          const data = doc.data();
+          friendPosts.push({
+            id: doc.id,
+            ...data,
+            timestamp: (data.timestamp as any)?.toDate?.()
+              ? (data.timestamp as any).toDate().toISOString()
+              : (typeof data.timestamp === 'string' ? data.timestamp : new Date().toISOString())
+          } as Post);
+        });
+        return friendPosts
+          .filter(post => !blockedUserIds.includes(post.userId))
+          .sort((a, b) => new Date(b.timestamp as any).getTime() - new Date(a.timestamp as any).getTime());
+      }
+      throw indexError;
+    }
+  } catch (error) {
+    console.error("Error fetching friend posts:", error);
+    return [];
+  }
 }
 
 async function getPostsFromCommunities(blockedUserIds: string[]): Promise<Post[]> {
-    // This query is simplified to avoid needing a composite index.
-    // It fetches the latest posts and filters them client-side.
-    // This is a common pattern for feeds.
-    const postsRef = collection(db, 'posts');
-    let q = query(
-      postsRef,
-      orderBy('timestamp', 'desc'),
-      limit(100) // Fetch more to increase chances of finding community posts
-    );
-    
-    const querySnapshot = await getDocs(q);
-    let allPosts: Post[] = [];
-    querySnapshot.forEach((doc) => {
-        const data = doc.data();
-        allPosts.push({ 
-            id: doc.id, 
-            ...data,
-            timestamp: (data.timestamp as any)?.toDate().toISOString() || new Date().toISOString()
-        } as Post);
-    });
+  // This query is simplified to avoid needing a composite index.
+  // It fetches the latest posts and filters them client-side.
+  // This is a common pattern for feeds.
+  const postsRef = collection(db, 'posts');
+  let q = query(
+    postsRef,
+    orderBy('timestamp', 'desc'),
+    limit(100) // Fetch more to increase chances of finding community posts
+  );
 
-    // Filter for community posts on the client
-    let communityPosts = allPosts.filter(post => post.communityId && post.communityId.length > 0);
-    
-    if (blockedUserIds && blockedUserIds.length > 0) {
-      communityPosts = communityPosts.filter(post => !blockedUserIds.includes(post.userId));
-    }
-  
-    return communityPosts;
+  const querySnapshot = await getDocs(q);
+  let allPosts: Post[] = [];
+  querySnapshot.forEach((doc) => {
+    const data = doc.data();
+    allPosts.push({
+      id: doc.id,
+      ...data,
+      timestamp: (data.timestamp as any)?.toDate().toISOString() || new Date().toISOString()
+    } as Post);
+  });
+
+  // Filter for community posts on the client
+  let communityPosts = allPosts.filter(post => post.communityId && post.communityId.length > 0);
+
+  if (blockedUserIds && blockedUserIds.length > 0) {
+    communityPosts = communityPosts.filter(post => !blockedUserIds.includes(post.userId));
+  }
+
+  return communityPosts;
 }
 
 
@@ -142,8 +199,8 @@ export default function HomePage() {
         IconComponent = Globe;
       }
       if (activeTab === "friends" && currentUser) {
-         emptyMessage = "Friend feed not yet implemented. Check back soon!";
-         IconComponent = Users;
+        emptyMessage = "Friend feed not yet implemented. Check back soon!";
+        IconComponent = Users;
       }
       if (activeTab === "communities") {
         emptyMessage = "No community posts found. Explore communities and engage!";

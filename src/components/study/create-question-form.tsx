@@ -74,7 +74,13 @@ const createQuestionSchema = z.object({
 
 type CreateQuestionFormValues = z.infer<typeof createQuestionSchema>;
 
-export function CreateQuestionForm() {
+interface CreateQuestionFormProps {
+  classroomId?: string;
+  defaultDomain?: string;
+  onSuccess?: () => void;
+}
+
+export function CreateQuestionForm({ classroomId, defaultDomain, onSuccess }: CreateQuestionFormProps = {}) {
   const { toast } = useToast();
   const { user: currentUser } = useAuth();
   const router = useRouter();
@@ -84,10 +90,10 @@ export function CreateQuestionForm() {
     resolver: zodResolver(createQuestionSchema),
     defaultValues: {
       questionType: "standard",
-      domain: "",
+      domain: defaultDomain || "",
       questionText: "",
       areCommentsEnabled: true,
-      isPublic: true,
+      isPublic: !classroomId, // Default to false if in classroom
       answerText: "",
       starterCode: "",
       sharedContext: "",
@@ -99,6 +105,7 @@ export function CreateQuestionForm() {
   const questionType = form.watch("questionType");
 
   const onSubmit = async (values: CreateQuestionFormValues) => {
+    console.log("Submitting question with values:", values);
     if (!currentUser) {
       toast({
         title: "Authentication Required",
@@ -120,7 +127,7 @@ export function CreateQuestionForm() {
             isPublic: values.isPublic,
             commentsCount: 0,
             createdAt: serverTimestamp(),
-            // Add fields based on type
+            ...(classroomId && { classroomId }), // Include classroomId if it exists
             ...(values.questionType === 'standard' && { answerText: values.answerText }),
             ...(values.questionType === 'coding' && { answerText: values.answerText, starterCode: values.starterCode }),
             ...(values.questionType === 'difference' && { sharedContext: values.sharedContext, topicA: values.topicA, topicB: values.topicB }),
@@ -130,18 +137,31 @@ export function CreateQuestionForm() {
         
         toast({
           title: "Question Created!",
-          description: "Your question has been added to the Study Hub.",
+          description: classroomId ? "Your question has been added to the classroom." : "Your question has been added to the Study Hub.",
           variant: "default",
         });
         
         form.reset();
-        router.push('/study');
+        if (onSuccess) {
+            onSuccess();
+        } else if (!classroomId) {
+            router.push('/study');
+        }
     } catch (error) {
         console.error("Error creating question:", error);
         toast({ title: 'Error', description: 'Could not create the question.', variant: 'destructive'});
     } finally {
         setIsSubmitting(false);
     }
+  };
+
+  const onInvalid = (errors: any) => {
+    console.warn("Question form validation failed:", errors);
+    toast({
+        title: "Validation Error",
+        description: "Please check the form for missing fields (Question, Answer/Explanation).",
+        variant: "destructive",
+    });
   };
 
   return (
@@ -153,7 +173,7 @@ export function CreateQuestionForm() {
         </CardDescription>
       </CardHeader>
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)}>
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
           <CardContent className="space-y-6">
              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <FormField

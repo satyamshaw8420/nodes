@@ -12,7 +12,6 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { useToast } from "@/hooks/use-toast";
 import { CalendarPlus, Image as ImageIcon, Tag, PlusCircle, MapPin, Tv2, ClockIcon } from "lucide-react";
 import type { Meetup } from "@/types";
-import { useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { addMockMeetup } from "@/lib/mock-data"; 
 import { useRouter } from "next/navigation";
@@ -55,6 +54,7 @@ export function CreateMeetupForm() {
   });
 
   const onSubmit = async (values: CreateMeetupFormValues) => {
+    console.log("Submitting meetup with values:", values);
     if (!currentUser) {
       toast({
         title: "Authentication Required",
@@ -64,32 +64,56 @@ export function CreateMeetupForm() {
       return;
     }
 
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    
-    const newMeetup: Meetup = {
-      id: `meetup-${Date.now()}`,
-      name: values.name,
-      description: values.description,
-      date: values.date.toISOString(),
-      time: values.time,
-      location: values.location,
-      isOnline: values.isOnline,
-      organizer: { id: currentUser.id, name: currentUser.name || "Current User", avatarUrl: currentUser.avatarUrl || `https://picsum.photos/seed/${currentUser.id}/40/40` },
-      tags: values.tags.split(',').map(tag => tag.trim()).filter(tag => tag.length > 0),
-      imageUrl: values.imageUrl || `https://placehold.co/400x200.png?text=${encodeURIComponent(values.name)}`,
-      attendeeCount: 1, // Creator is the first attendee
-    };
+    try {
+      // Simulate API call delay
+      await new Promise(resolve => setTimeout(resolve, 800));
+      
+      const newMeetup: Meetup = {
+        id: `meetup-${Date.now()}`,
+        creatorId: currentUser.id,
+        name: values.name,
+        description: values.description,
+        date: values.date.toISOString(),
+        time: values.time,
+        location: values.location,
+        isOnline: values.isOnline,
+        organizer: { 
+          id: currentUser.id, 
+          name: currentUser.name || "Current User", 
+          avatarUrl: currentUser.avatarUrl || `https://picsum.photos/seed/${currentUser.id}/40/40` 
+        },
+        tags: values.tags.split(',').map(tag => tag.trim()).filter(tag => tag.length > 0),
+        imageUrl: values.imageUrl || `https://placehold.co/400x200.png?text=${encodeURIComponent(values.name)}`,
+        attendeeCount: 1,
+      };
 
-    addMockMeetup(newMeetup);
+      addMockMeetup(newMeetup);
 
+      toast({
+        title: "Meetup Created!",
+        description: `${values.name} has been successfully scheduled.`,
+        variant: "default",
+      });
+      
+      form.reset();
+      router.push('/search?tab=meetups');
+    } catch (error) {
+      console.error("Error creating meetup:", error);
+      toast({ 
+        title: "Error", 
+        description: "Failed to create meetup. Please try again.", 
+        variant: "destructive" 
+      });
+    }
+  };
+
+  const onInvalid = (errors: any) => {
+    console.warn("Meetup form validation failed:", errors);
     toast({
-      title: "Meetup Created!",
-      description: `${values.name} has been successfully scheduled.`,
-      variant: "default",
+        title: "Validation Error",
+        description: "Please check all fields. Time format must be 'HH:MM AM/PM - HH:MM AM/PM'.",
+        variant: "destructive",
     });
-    form.reset();
-    router.push('/search?tab=meetups');
   };
 
   return (
@@ -103,7 +127,7 @@ export function CreateMeetupForm() {
         </CardDescription>
       </CardHeader>
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)}>
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
           <CardContent className="space-y-6">
             <FormField
               control={form.control}
@@ -260,11 +284,17 @@ export function CreateMeetupForm() {
               )}
             />
           </CardContent>
-          <CardFooter className="border-t pt-6">
-            <Button type="submit" disabled={form.formState.isSubmitting || !currentUser} className="w-full sm:w-auto">
-              <PlusCircle className="mr-2 h-4 w-4" />
-              {form.formState.isSubmitting ? "Scheduling..." : "Schedule Meetup"}
-            </Button>
+          <CardFooter className="border-t pt-6 flex justify-end">
+            {!currentUser ? (
+              <Button type="button" variant="outline" onClick={() => router.push('/signin')} className="w-full sm:w-auto">
+                Sign In to Schedule Meetup
+              </Button>
+            ) : (
+              <Button type="submit" disabled={form.formState.isSubmitting} className="w-full sm:w-auto">
+                <PlusCircle className="mr-2 h-4 w-4" />
+                {form.formState.isSubmitting ? "Scheduling..." : "Schedule Meetup"}
+              </Button>
+            )}
           </CardFooter>
         </form>
       </Form>

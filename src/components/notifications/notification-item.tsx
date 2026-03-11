@@ -1,26 +1,27 @@
 
 "use client";
 
+import React, { useEffect, useState, memo, useCallback } from 'react';
 import Link from 'next/link';
 import type { Notification, User } from '@/types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatDistanceToNow } from 'date-fns';
-import { ChevronRight, UserPlus } from 'lucide-react';
-import { useEffect, useState, memo, useCallback } from 'react';
+import { doc, updateDoc, writeBatch, collection, getDoc, runTransaction, increment, serverTimestamp, addDoc, deleteDoc } from 'firebase/firestore';
+import { useAuth } from '../auth/auth-provider';
+import { Check, X, ChevronRight, UserPlus, Trash2 } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { db } from '@/lib/firebase/client';
-import { doc, updateDoc, writeBatch, collection, getDoc, runTransaction, increment, serverTimestamp } from 'firebase/firestore';
-import { useAuth } from '../auth/auth-provider';
 
 interface NotificationItemProps {
   notification: Notification;
   onUpdate: (notificationId: string, updates: Partial<Notification>) => void;
+  onDelete: (notificationId: string) => void;
 }
 
-const NotificationItemComponent = ({ notification, onUpdate }: NotificationItemProps) => {
+const NotificationItemComponent = ({ notification, onUpdate, onDelete }: NotificationItemProps) => {
   const [formattedTimestamp, setFormattedTimestamp] = useState<string>('');
   const { toast } = useToast();
   const { user: currentUser } = useAuth();
@@ -49,9 +50,78 @@ const NotificationItemComponent = ({ notification, onUpdate }: NotificationItemP
     }
   };
 
+  const handleDelete = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      await deleteDoc(doc(db, 'notifications', notification.id));
+      onDelete(notification.id);
+      toast({ description: "Notification removed." });
+    } catch (error) {
+      console.error("Error deleting notification:", error);
+      toast({ title: "Error", description: "Could not remove notification.", variant: "destructive" });
+    }
+  };
+
+  const handleCommunityAction = async (action: 'accepted' | 'declined') => {
+    if (!currentUser || !notification.communityId) return;
+
+    try {
+      if (action === 'accepted') {
+        await runTransaction(db, async (transaction) => {
+          const communityRef = doc(db, 'communities', notification.communityId!);
+          const memberRef = doc(communityRef, 'members', notification.actor.id);
+          const notifRef = doc(db, 'notifications', notification.id);
+
+          const communityDoc = await transaction.get(communityRef);
+          if (!communityDoc.exists()) throw "Community does not exist!";
+
+          transaction.set(memberRef, { joinedAt: serverTimestamp() });
+          transaction.update(communityRef, { memberCount: communityDoc.data().memberCount + 1 });
+          transaction.update(notifRef, { status: 'accepted', isRead: true, updatedAt: serverTimestamp() });
+        });
+
+        // Notify the requester
+        await addDoc(collection(db, 'notifications'), {
+          recipientId: notification.actor.id,
+          actor: { id: currentUser.id, name: currentUser.name, avatarUrl: currentUser.avatarUrl },
+          type: 'system',
+          message: `Your request to join the community "${notification.message.split(': ').pop()}" has been accepted.`,
+          isRead: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+      } else {
+        await updateDoc(doc(db, 'notifications', notification.id), {
+          status: 'declined',
+          isRead: true,
+          updatedAt: serverTimestamp()
+        });
+      }
+
+      onUpdate(notification.id, { status: action, isRead: true });
+      toast({ title: `Request ${action}`, description: `Successfully ${action} the request.` });
+
+    } catch (error) {
+      console.error("Error handling community request:", error);
+      toast({ title: "Error", description: "Something went wrong.", variant: "destructive" });
+    }
+  };
+
   const renderActionButtons = () => {
-    // This component no longer handles actions, they are on the connections page
-    // or handled automatically for 'accepted' notifications.
+    if (notification.type === 'community_request' && notification.status === 'pending') {
+      return (
+        <div className="flex gap-2 mt-3" onClick={(e) => e.stopPropagation()}>
+          <Button size="sm" onClick={() => handleCommunityAction('accepted')} className="bg-green-600 hover:bg-green-700 h-8">
+            <Check className="mr-1 h-3 w-3" /> Accept
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => handleCommunityAction('declined')} className="h-8 border-destructive text-destructive hover:bg-destructive/10">
+            <X className="mr-1 h-3 w-3" /> Decline
+          </Button>
+        </div>
+      );
+    }
     return null;
   };
 
@@ -59,7 +129,7 @@ const NotificationItemComponent = ({ notification, onUpdate }: NotificationItemP
     <div
       onClick={handleMarkAsRead}
       className={cn(
-        "flex items-start p-4 space-x-4 rounded-lg transition-colors",
+        "flex items-start p-4 space-x-4 rounded-lg transition-colors group relative",
         !notification.isRead ? "bg-primary/10" : "bg-card",
         notification.targetLink ? "hover:bg-muted/50 cursor-pointer" : "cursor-default"
       )}
@@ -90,9 +160,20 @@ const NotificationItemComponent = ({ notification, onUpdate }: NotificationItemP
             </p>
         )}
       </div>
-      {notification.targetLink && (
-        <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0 self-center" />
-      )}
+      <div className="flex items-center gap-2">
+        {notification.targetLink && (
+          <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+          onClick={handleDelete}
+          aria-label="Delete notification"
+        >
+          <X className="h-4 w-4" />
+        </Button>
+      </div>
     </div>
   );
 

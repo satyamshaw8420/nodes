@@ -25,7 +25,7 @@ service cloud.firestore {
     ========================== */
 
     match /users/{userId} {
-      allow read: if isSignedIn();
+      allow read: if true;
       allow create, update: if isUser(userId);
       allow delete: if false;
 
@@ -39,7 +39,10 @@ service cloud.firestore {
         allow read, write: if isUser(userId);
       }
       match /connections/{connectionId} {
-        allow read, write: if isUser(userId);
+        allow read: if isUser(userId);
+        // Allow user to write to their own connections subcollection
+        // Allow user to write to other's connections subcollection if they are also in it (bidirectional)
+        allow write: if isUser(userId) || isUser(connectionId);
       }
       match /classrooms/{classroomId} {
         allow read, write: if isUser(userId);
@@ -53,7 +56,9 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if true;
       allow create: if isSignedIn() && isOwner(request.resource.data.userId);
-      allow update, delete: if isSignedIn() && isOwner(resource.data.userId);
+      allow update: if (isSignedIn() && isOwner(resource.data.userId)) || 
+                       (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'commentsCount']));
+      allow delete: if isSignedIn() && isOwner(resource.data.userId);
 
       match /comments/{commentId} {
         allow read: if true;
@@ -69,7 +74,9 @@ service cloud.firestore {
     match /communities/{communityId} {
       allow read: if true;
       allow create: if isSignedIn() && isOwner(request.resource.data.creatorId);
-      allow update, delete: if isSignedIn() && isOwner(resource.data.creatorId);
+      allow update: if (isSignedIn() && isOwner(resource.data.creatorId)) || 
+                       (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount']));
+      allow delete: if isSignedIn() && isOwner(resource.data.creatorId);
 
       match /members/{memberId} {
         allow read: if true;
@@ -122,7 +129,9 @@ service cloud.firestore {
     match /studyQuestions/{questionId} {
       allow read: if true;
       allow create: if isSignedIn() && isOwner(request.resource.data.authorId);
-      allow update, delete: if isSignedIn() && isOwner(resource.data.authorId);
+      allow update: if (isSignedIn() && isOwner(resource.data.authorId)) || 
+                       (isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount']));
+      allow delete: if isSignedIn() && isOwner(resource.data.authorId);
 
       match /comments/{commentId} {
         allow read: if true;
@@ -132,12 +141,22 @@ service cloud.firestore {
     }
 
     /* =========================
+       📝 SUBMISSIONS
+    ========================== */
+
+    match /submissions/{submissionId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isOwner(request.resource.data.userId);
+      allow update, delete: if isSignedIn() && isOwner(resource.data.userId);
+    }
+
+    /* =========================
        🏫 CLASSROOMS
     ========================== */
 
     match /classrooms/{classroomId} {
       allow read: if isSignedIn() &&
-        resource.data.memberIds.hasAny([request.auth.uid]);
+        (resource == null || ('memberIds' in resource.data && request.auth.uid in resource.data.memberIds));
 
       allow create: if isSignedIn() &&
         isOwner(request.resource.data.creatorId);

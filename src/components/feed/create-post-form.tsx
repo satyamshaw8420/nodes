@@ -81,6 +81,7 @@ export function CreatePostForm({ communityId }: CreatePostFormProps) {
   }, [communityId, form]);
 
   const onSubmit = async (values: CreatePostFormValues) => {
+    console.log("Submitting post with values:", values);
     if (!currentUser) {
       toast({
         title: "Authentication Required",
@@ -131,6 +132,15 @@ export function CreatePostForm({ communityId }: CreatePostFormProps) {
     }
   };
 
+  const onInvalid = (errors: any) => {
+    console.warn("Post form validation failed:", errors);
+    toast({
+        title: "Validation Error",
+        description: "Please check the form for missing or incorrect fields.",
+        variant: "destructive",
+    });
+  };
+
   const handleTabChange = (value: string) => {
     const newTab = value as PostType;
     setActiveTab(newTab);
@@ -150,7 +160,7 @@ export function CreatePostForm({ communityId }: CreatePostFormProps) {
   return (
     <Card className="mb-6 shadow-md">
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)}>
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
           <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
             <CardHeader className="p-0 border-b">
               <TabsList className="grid w-full grid-cols-3 rounded-none h-14">
@@ -262,10 +272,16 @@ export function CreatePostForm({ communityId }: CreatePostFormProps) {
           </Tabs>
 
           <CardFooter className="flex justify-end pt-0">
-            <Button type="submit" disabled={form.formState.isSubmitting || !currentUser}>
-              <Send className="mr-2 h-4 w-4" />
-              {form.formState.isSubmitting ? "Posting..." : "Post"}
-            </Button>
+            {!currentUser ? (
+              <Button type="button" variant="outline" onClick={() => router.push('/signin')} className="w-full sm:w-auto">
+                Sign In to Post
+              </Button>
+            ) : (
+              <Button type="submit" disabled={form.formState.isSubmitting}>
+                <Send className="mr-2 h-4 w-4" />
+                {form.formState.isSubmitting ? "Posting..." : "Post"}
+              </Button>
+            )}
           </CardFooter>
         </form>
       </Form>
